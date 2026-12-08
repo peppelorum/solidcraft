@@ -13646,6 +13646,40 @@ fn edge_flange_targets_active_component_and_ignores_hidden_or_inactive_coinciden
     assert_eq!(st.surface_sheets.iter().find(|sh| sh.body == "SubSheet").unwrap().sheet.panels.len(), 2);
 }
 
+/// #24409: when two sheets in the active component are within the pick reach, an implicit edge
+/// flange uses the sheet whose free edge is nearest the picked point.
+#[test]
+fn edge_flange_without_body_picks_the_nearest_sheet_edge() {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "sheet.manage_rules",
+        json!({
+            "name": "ST2",
+            "material": "Mild steel (cold-rolled)",
+            "gauge": "2 mm",
+            "bend_radius": "Thickness",
+            "active": true
+        }),
+    );
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "BotSketch"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-50, -20], "p1": [50, 20]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sheet.flange", json!({"sketch": "BotSketch", "body_name": "Bot", "rule": "ST2"}));
+    run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[0, 20, 2]], "height": 20, "body": "Bot"}));
+
+    run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 24, "name": "TopSketch"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-48, -22], "p1": [48, 22]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sheet.flange", json!({"sketch": "TopSketch", "flip": true, "body_name": "Top", "rule": "ST2"}));
+
+    let flange = run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[0, 22, 22]], "height": 10}));
+    assert_eq!(flange["changed_bodies"], json!(["Top"]), "{flange}");
+    let state = s.model.state();
+    assert_eq!(state.surface_sheets.iter().find(|sheet| sheet.body == "Bot").unwrap().sheet.panels.len(), 2);
+    assert_eq!(state.surface_sheets.iter().find(|sheet| sheet.body == "Top").unwrap().sheet.panels.len(), 2);
+}
+
 /// A 90 degree edge flange and a shallow one on two adjacent edges of a plate (#26223). The two
 /// flange planes meet along a line that leans from the plate's by only the shallow flange's
 /// angle, so closing the corner on it ran the 90 degree flange's end out along it, `height /

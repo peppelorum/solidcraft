@@ -892,12 +892,16 @@ fn sheet_edge_names_in(st: &crate::ModelState, pts: &[Vec3], allowed: impl Fn(&c
         .map(|p| {
             st.surface_sheets
                 .iter()
-                .filter(|s| !s.unfolded && allowed(s))
-                .find_map(|s| {
-                    s.free_edge_at(*p).ok().flatten()?;
+                .enumerate()
+                .filter(|(_, s)| !s.unfolded && allowed(s))
+                .filter_map(|(index, s)| {
+                    let (_, distance) = s.free_edge_at_with_distance(*p).ok().flatten()?;
                     let b = st.body(&s.body)?;
-                    crate::naming::edge_names_at(b, std::slice::from_ref(p)).into_iter().next().filter(|n| !n.is_empty())
+                    let name = crate::naming::edge_names_at(b, std::slice::from_ref(p)).into_iter().next().filter(|n| !n.is_empty())?;
+                    Some((distance, index, name))
                 })
+                .min_by(|(distance_a, index_a, _), (distance_b, index_b, _)| distance_a.total_cmp(distance_b).then_with(|| index_a.cmp(index_b)))
+                .map(|(_, _, name)| name)
                 .unwrap_or_default()
         })
         .collect()

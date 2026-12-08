@@ -767,6 +767,10 @@ impl SurfaceSheet {
     /// free along the line where its lap leaves its material (see
     /// [`SurfaceSheet::free_rip_stretches`]).
     pub fn free_edge_at(&self, p: Vec3) -> Result<Option<FreeEdge>> {
+        Ok(self.free_edge_at_with_distance(p)?.map(|(edge, _)| edge))
+    }
+
+    pub(crate) fn free_edge_at_with_distance(&self, p: Vec3) -> Result<Option<(FreeEdge, f64)>> {
         let dev = self.develop().map_err(|e| DocError::Invalid(e.to_string()))?;
         let folded = crate::sheet_surface_convert::fold_onto(&self.sheet, &dev, &self.places)?;
         let t = self.sheet.thickness;
@@ -815,7 +819,7 @@ impl SurfaceSheet {
         if bent <= reach && best.as_ref().is_none_or(|(x, _)| bent < *x) {
             return err("that edge is the bend line of a flange; pick a free edge of the sheet");
         }
-        Ok(best.map(|(_, e)| e))
+        Ok(best.map(|(distance, edge)| (edge, distance)))
     }
 
     /// Whether the edge of the sheet's outline nearest the point `p` (the body's coordinates),
