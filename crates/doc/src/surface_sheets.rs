@@ -52,6 +52,11 @@ impl SurfaceSheets {
         self.0.get_mut(i).map(Arc::make_mut)
     }
 
+    pub(crate) fn get_two_mut(&mut self, first: usize, second: usize) -> Option<(&mut SurfaceSheet, &mut SurfaceSheet)> {
+        let [first, second] = self.0.get_disjoint_mut([first, second]).ok()?;
+        Some((Arc::make_mut(first), Arc::make_mut(second)))
+    }
+
     /// Puts `sheet` in place of the sheet at `i` (without copying that one first). False when
     /// there is no sheet at `i`.
     pub fn set(&mut self, i: usize, sheet: SurfaceSheet) -> bool {

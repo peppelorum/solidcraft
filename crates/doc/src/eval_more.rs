@@ -1991,14 +1991,7 @@ pub(super) fn sheet_eval(
                 };
                 for &first_joint in first_joints {
                     for &second_joint in second_joints {
-                        let (first_sheet, second_sheet) = if first_index < second_index {
-                            let (before, after) = next.surface_sheets.split_at_mut(second_index);
-                            (before.get_mut(first_index), after.first_mut())
-                        } else {
-                            let (before, after) = next.surface_sheets.split_at_mut(first_index);
-                            (after.first_mut(), before.get_mut(second_index))
-                        };
-                        let (Some(first_sheet), Some(second_sheet)) = (first_sheet, second_sheet) else {
+                        let Some((first_sheet, second_sheet)) = next.surface_sheets.get_two_mut(first_index, second_index) else {
                             continue;
                         };
                         if crate::sheet_surface_features::miter_external_flange_corner(first_sheet, first_joint, second_sheet, second_joint)? {

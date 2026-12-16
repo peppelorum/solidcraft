@@ -4695,22 +4695,23 @@ pub(crate) fn miter_external_flange_corner(
                 (gap / 2.0 - nearest) / along
             };
             let (near, far) = (end_at(0.0), end_at(bend.angle));
+            // A sheet-metal bend ends square across its axis, not along the flange's
+            // diagonal miter. Keep the more inset tangent intersection at both sides.
+            let end = if start { near.max(far).max(0.0) } else { near.min(far).min(bend.length) };
             if start {
-                bend.ends.near.0 = bend.ends.near.0.max(near);
-                bend.ends.far.0 = bend.ends.far.0.max(far);
+                bend.ends.near.0 = end;
+                bend.ends.far.0 = end;
             } else {
-                bend.ends.near.1 = bend.ends.near.1.min(near);
-                bend.ends.far.1 = bend.ends.far.1.min(far);
+                bend.ends.near.1 = end;
+                bend.ends.far.1 = end;
             }
             if bend.ends.near.0 >= bend.ends.near.1 || bend.ends.far.0 >= bend.ends.far.1 {
                 return err("the external flange miter would cut away its bend");
             }
-            let frame_origin = frame.point(Vec3::new(0.0, 0.0, bend.setback(thickness)));
-            let tear = Relief::Tear { normal: local_normal, offset: -plane.height(frame_origin) };
             if start {
-                bend.relief.0 = tear;
+                bend.relief.0 = Relief::Notch;
             } else {
-                bend.relief.1 = tear;
+                bend.relief.1 = Relief::Notch;
             }
         }
         combined = combined_surface.sheet.clone();
@@ -6636,6 +6637,51 @@ mod tests {
             let second_body = second.build().unwrap();
             assert!(first_body.face_count() > 0);
             assert!(second_body.face_count() > 0);
+            for (sheet, body, joint) in [(&first, &first_body, first_joint), (&second, &second_body, second_joint)] {
+                let panel = &sheet.sheet.panels[sheet.sheet.joints[joint].b.panel].name;
+                let (_, at_end) = sheet.external_miter_ends.iter().find(|&&(index, _)| index == joint).unwrap();
+                let faces: Vec<_> = sheet
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, part)| {
+                        matches!(part.as_ref().map(|p| &p.part), Some(SheetPart::BendEnd { panel: name, at_origin })
+                            if name == panel && *at_origin != *at_end)
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                assert!(!faces.is_empty(), "the external miter has no named bend-end face, reverse={reverse}");
+                let folded = crate::sheet_surface_convert::fold_onto(&sheet.sheet, &sheet.develop().unwrap(), &sheet.places).unwrap();
+                let (_, axis) = folded.bends[joint].unwrap().axis();
+                for index in faces {
+                    let Some(solidcraft_kernel::FaceSurface::Plane { normal, .. }) = solidcraft_kernel::face_surface(body, index) else {
+                        panic!("the external miter bend-end face must be an analytic plane, reverse={reverse}, face={index}");
+                    };
+                    assert!(
+                        normal.vec().dot(axis).abs() > 1.0 - 1e-9,
+                        "the external miter bend-end plane must be square across its axis, reverse={reverse}, face={index}",
+                    );
+                }
+            }
+            for (sheet, joint) in [(&first, first_joint), (&second, second_joint)] {
+                let Some(Joint { kind: JointKind::Bend(bend), .. }) = sheet.sheet.joints.get(joint) else {
+                    panic!("external miter bend is missing, reverse={reverse}");
+                };
+                assert!(
+                    matches!(bend.relief.0, Relief::Notch) || matches!(bend.relief.1, Relief::Notch),
+                    "the external miter must trim its bend end, reverse={reverse}: {bend:?}"
+                );
+                assert!(
+                    sheet.external_miter_ends.iter().any(|&(index, _)| index == joint),
+                    "the external miter notch must survive settle, reverse={reverse}"
+                );
+                for (relief, near, far) in [(bend.relief.0, bend.ends.near.0, bend.ends.far.0), (bend.relief.1, bend.ends.near.1, bend.ends.far.1)] {
+                    if matches!(relief, Relief::Notch) {
+                        assert!((near - far).abs() < 1e-9, "the miter bend end must be square, reverse={reverse}: {bend:?}");
+                        assert!(near >= 0.0 && near <= bend.length, "the miter bend must not extend past its support: {near}");
+                    }
+                }
+            }
             if let Some(overlap) = solidcraft_kernel::boolean(&first_body, &second_body, solidcraft_kernel::BoolOp::Intersect).unwrap() {
                 let mass = solidcraft_kernel::measure_mass(&overlap).unwrap();
                 let bounds = overlap.mesh(&MeshTolerance::chord(1e-3)).unwrap().bounds();

@@ -44,6 +44,10 @@ solid edge does not become a sheet metal edge just by selecting Flange.
   with the rule's gap), whether one feature or separate features made them. To
   keep a flange off a corner, set its **Start Set-back** or **End Set-back**
   (`start_setback`/`end_setback`) under Advanced.
+- **Do** distinguish the diagonal mitre on the flat flange from its bend end.
+  Across separate sheets whose return flanges occupy the same material plane,
+  the bend ends square across its axis; it does not follow the diagonal through
+  the bend or extend past the supporting sheet.
 - **Do** inspect warnings and the flat pattern; a relief that cannot fit may be
   left out with a warning.
 - **Don't** confuse height with sheet thickness. The rule owns thickness.

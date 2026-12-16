@@ -18992,6 +18992,25 @@ fn a_feature_that_leaves_a_sheet_as_it_was_shares_it() {
     assert_eq!((unchanged, shared), (10, 10));
 }
 
+#[test]
+fn two_mutable_sheets_are_copied_without_changing_the_previous_state() {
+    let model = flanged_sheets_then_boxes(2, 0);
+    let before = &model.state().surface_sheets;
+    let mut sheets = before.clone();
+    assert!(sheets.get_two_mut(0, 0).is_none());
+    assert!(sheets.get_two_mut(0, 2).is_none());
+    assert!(std::ptr::eq(before.get(0).unwrap(), sheets.get(0).unwrap()));
+    assert!(std::ptr::eq(before.get(1).unwrap(), sheets.get(1).unwrap()));
+
+    let (second, first) = sheets.get_two_mut(1, 0).unwrap();
+    second.body = "changed second".into();
+    first.body = "changed first".into();
+    assert_eq!(sheets.get(0).unwrap().body, "changed first");
+    assert_eq!(sheets.get(1).unwrap().body, "changed second");
+    assert_ne!(before.get(0).unwrap().body, "changed first");
+    assert_ne!(before.get(1).unwrap().body, "changed second");
+}
+
 /// Measures what the states of a timeline of flanged sheets and boxes hold of the sheets: each
 /// sheet held as a copy of its own (a state's sheet at an address no earlier state's sheet has),
 /// the JSON size of those copies, and a clone of the last state.

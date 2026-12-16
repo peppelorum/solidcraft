@@ -5855,8 +5855,8 @@ impl SurfaceSheet {
                 };
                 let (near, far, relief) =
                     if at_end { (bend.ends.near.1, bend.ends.far.1, bend.relief.1) } else { (bend.ends.near.0, bend.ends.far.0, bend.relief.0) };
-                if !matches!(relief, Relief::Tear { .. }) {
-                    return err("the external flange miter has no tear");
+                if !matches!(relief, Relief::Tear { .. } | Relief::Notch) {
+                    return err("the external flange miter has no bend-end cut");
                 }
                 Ok((joint, at_end, near, far, relief))
             })
@@ -5894,6 +5894,17 @@ impl SurfaceSheet {
                 bend.ends.near.0 = bend.ends.near.0.max(near);
                 bend.ends.far.0 = bend.ends.far.0.max(far);
                 bend.relief.0 = relief;
+            }
+            if matches!(relief, Relief::Notch) {
+                if at_end {
+                    let end = bend.ends.near.1.min(bend.ends.far.1);
+                    bend.ends.near.1 = end;
+                    bend.ends.far.1 = end;
+                } else {
+                    let end = bend.ends.near.0.max(bend.ends.far.0);
+                    bend.ends.near.0 = end;
+                    bend.ends.far.0 = end;
+                }
             }
             if bend.ends.near.0 >= bend.ends.near.1 || bend.ends.far.0 >= bend.ends.far.1 {
                 return err("the external flange miter would cut away its bend");

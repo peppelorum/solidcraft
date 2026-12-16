@@ -1404,9 +1404,9 @@ fn split_flange_keeps_its_bindings_when_the_panel_narrows() {
     let feature = two_stretch_flange(&mut h);
     h.app.edit_feature(feature);
     let dialog = h.app.dialog.as_mut().unwrap();
-    let source = edge_point_list(&dialog.inputs)[0];
+    let (body, source) = edge_picks(&dialog.inputs)[0];
     let Kind::Sheet(Sm::Flange { own, .. }) = &mut dialog.kind else { panic!("expected edge flange") };
-    let slot = own_slot(own, source);
+    let slot = own_slot(own, body, source);
     own[slot].2 = "24 mm".into();
     let commands = |h: &crate::scenario::Harness| apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
     let expected = commands(&h);
@@ -4140,3 +4140,4 @@ fn flange_dialog_keeps_settings_separate_for_coincident_edges() {
     let second = serialized.iter().find(|edge| edge["body"] == "Second").unwrap();
     assert_eq!(second["segments"][0]["angle"], "60 deg");
     assert!(second.get("angle").is_none());
+}
