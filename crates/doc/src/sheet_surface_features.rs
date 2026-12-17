@@ -1828,7 +1828,7 @@ impl SurfaceSheet {
             .external_miter_ends
             .iter()
             .map(|&(joint, at_end)| match self.sheet.joints.get(joint) {
-                Some(Joint { a, kind: JointKind::Bend(bend), .. }) => Ok((joint, at_end, a.clone(), bend.clone())),
+                Some(Joint { a, kind: JointKind::Bend(bend), .. }) => Ok((joint, at_end, *a, bend.clone())),
                 _ => err("the external flange miter has no bend"),
             })
             .collect::<Result<_>>()?;
