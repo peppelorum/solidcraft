@@ -1839,7 +1839,7 @@ impl SurfaceSheet {
             let Some(Joint { a, kind: JointKind::Bend(bend), .. }) = self.sheet.joints.get_mut(joint) else {
                 return err("the external flange miter has no bend");
             };
-            let shift = (old_anchor.origin - a.origin).dot(a.dir);
+            let shift = solidcraft_feature_sheet_metal::shift_along(a, &old_anchor);
             if at_end {
                 bend.ends.near.1 = bend.ends.near.1.min(old_bend.ends.near.1 + shift);
                 bend.ends.far.1 = bend.ends.far.1.min(old_bend.ends.far.1 + shift);
