@@ -4079,6 +4079,11 @@ fn flange_dialog_keeps_each_picked_edges_body() {
         }
         let feature = app.session.doc.features.last().unwrap().id;
         let names = app.session.doc.feature(feature).unwrap().edge_names.clone();
+        let mut unresolved = app.session.doc.feature(feature).unwrap().kind.clone();
+        if let FeatureKind::SheetFlange { edges, .. } = &mut unresolved {
+            edges[0].body = Some(solidcraft_engine::doc::BodyName("Missing".into()));
+        }
+        assert!(crate::dialogs_sheet::for_feature(&app, &unresolved).is_none());
         let mut edit = edit_dialog(&app, feature, None).unwrap();
         let identities = |picks: &[Sel]| {
             picks

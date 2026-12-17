@@ -1736,12 +1736,27 @@ pub(super) fn replay_sheet_fold(
 }
 
 impl Document {
+    /// The sheet selected by a flange edge, using the evaluator's body and pick precedence.
+    pub fn flange_edge_body(
+        &self,
+        st: &ModelState,
+        body: Option<&crate::BodyName>,
+        edge: &crate::FlangeEdge,
+        name: Option<&str>,
+        component: u64,
+    ) -> Option<String> {
+        let scope = edge.body.as_ref().or(body).cloned();
+        let at = surface_sheet_at(self, st, &scope, name, Some(edge.point.0), component)?;
+        st.surface_sheets.get(at).map(|sheet| sheet.body.clone())
+    }
+
     /// The rule of the sheet an edge flange on `edges` would stand on, found as its build finds
     /// the sheet: the named `body`, else the sheet with a free edge at the first pick, in
     /// `component`. `None` where the build finds no sheet either (it says why).
     pub fn flange_sheet_rule(&self, st: &ModelState, body: Option<&str>, edges: &[crate::FlangeEdge], component: u64) -> Option<String> {
         let body = body.map(|b| crate::BodyName(b.to_owned()));
-        let at = surface_sheet_at(self, st, &body, None, edges.first().map(|e| e.point.0), component)?;
+        let name = self.flange_edge_body(st, body.as_ref(), edges.first()?, None, component)?;
+        let at = st.surface_sheets.iter().position(|sheet| sheet.body == name)?;
         st.surface_sheets.get(at).map(|sheet| sheet.rule.clone())
     }
 
@@ -1989,6 +2004,11 @@ pub(super) fn sheet_eval(
                 ) else {
                     continue;
                 };
+                let first_component = next.body(&first_name.0).map(|body| doc.model_body_component(body));
+                let second_component = next.body(&second_name.0).map(|body| doc.model_body_component(body));
+                if first_component.is_none() || first_component != second_component {
+                    return Err(DocError::Invalid("not supported yet: mitering flanges across component frames".into()));
+                }
                 for &first_joint in first_joints {
                     for &second_joint in second_joints {
                         let Some((first_sheet, second_sheet)) = next.surface_sheets.get_two_mut(first_index, second_index) else {

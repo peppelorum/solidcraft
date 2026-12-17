@@ -80,6 +80,11 @@ fn flange_feature_keeps_each_picked_edges_body() {
             edges.reverse();
         }
         let before = s.doc.to_json();
+        for rule in ["FirstRule", "SecondRule"] {
+            let error = s.execute("sheet.flange", &json!({"edges": edges, "height": 20, "rule": rule})).unwrap_err();
+            assert!(error.to_string().contains("the sheet it stands on uses"), "{error}");
+            assert_eq!(s.doc.to_json(), before);
+        }
         let mut invalid = edges.clone();
         invalid.push(json!({"body": "Second", "point": [200, 30, 0]}));
         assert!(s.execute("sheet.flange", &json!({"edges": invalid, "height": 20})).is_err());
@@ -88,8 +93,21 @@ fn flange_feature_keeps_each_picked_edges_body() {
         assert!(error.to_string().contains("profile sketch takes one edge"), "{error}");
         assert_eq!(s.doc.to_json(), before);
 
+        let mut one_sheet = Session::new(solidcraft_doc::Document::from_json(&before).unwrap());
+        run(&mut one_sheet, "sheet.flange", json!({"edges": [{"body": "Second", "point": [200, 0, 0]}], "height": 20, "then": [{"height": 15}]}));
+        let solidcraft_doc::FeatureKind::SheetFlange { edges: far_edges, .. } = &one_sheet.doc.features.last().unwrap().kind else {
+            panic!("expected chained flange")
+        };
+        assert!(!far_edges.is_empty());
+        assert!(far_edges.iter().all(|edge| edge.body.as_ref().is_some_and(|body| body.0 == "Second")));
+
         let mut chained = Session::new(solidcraft_doc::Document::from_json(&before).unwrap());
         run(&mut chained, "sheet.flange", json!({"edges": edges, "height": 20, "then": [{"height": 15}]}));
+        let solidcraft_doc::FeatureKind::SheetFlange { edges: far_edges, .. } = &chained.doc.features.last().unwrap().kind else {
+            panic!("expected chained flange")
+        };
+        assert!(!far_edges.is_empty());
+        assert!(far_edges.iter().all(|edge| edge.body.is_some()));
         let chained = Session::new(solidcraft_doc::Document::from_json(&chained.doc.to_json()).unwrap());
         for name in ["First", "Second"] {
             let sheet = chained.model.state().surface_sheets.iter().find(|sheet| sheet.body == name).unwrap().clone();
@@ -127,6 +145,24 @@ fn flange_feature_keeps_each_picked_edges_body() {
         let error = malformed.model.results.last().unwrap().error.as_deref().unwrap();
         assert!(error.contains("profile sketch takes one edge"), "{error}");
     }
+}
+
+#[test]
+fn timeline_add_captures_flange_edge_from_its_named_body() {
+    let mut s = Session::default();
+    for name in ["First", "Second"] {
+        let sketch = format!("{name}Sketch");
+        rectangle_tool(&mut s, &sketch, [0.0, 0.0], [100.0, 60.0]);
+        run(&mut s, "sheet.flange", json!({"sketch": sketch, "body_name": name}));
+    }
+    let before = s.doc.to_json();
+    run(&mut s, "sheet.flange", json!({"name": "Lip", "edges": [{"body": "Second", "point": [50, 0, 0]}], "height": 20}));
+    let expected = s.doc.find_feature("Lip").unwrap().edge_names.clone();
+    assert!(expected.iter().any(|name| !name.is_empty()));
+    let definition = run(&mut s, "timeline.inspect", json!({"feature": "Lip"}));
+    let mut replay = Session::new(solidcraft_doc::Document::from_json(&before).unwrap());
+    run(&mut replay, "timeline.add", json!({"feature": definition}));
+    assert_eq!(replay.doc.find_feature("Lip").unwrap().edge_names, expected);
 }
 
 #[test]
@@ -175,6 +211,31 @@ fn multi_body_flange_miters_meeting_corners_and_roundtrips_flat_patterns() {
             let dxf = export["dxf"].as_str().unwrap_or_default();
             assert!(dxf.contains("SECTION"));
         }
+    }
+}
+
+#[test]
+fn multi_body_flange_keeps_setbacks_at_the_facing_ends() {
+    let mut s = Session::default();
+    run(&mut s, "sheet.manage_rules", json!({"name": "Two", "thickness": 2, "bend_radius": 2, "gap": 0.5}));
+    for (name, x) in [("First", 0.0), ("Second", 120.0)] {
+        let sketch = format!("{name}Sketch");
+        rectangle_tool(&mut s, &sketch, [x, 0.0], [x + 120.0, 90.0]);
+        run(&mut s, "sheet.flange", json!({"sketch": sketch, "body_name": name, "rule": "Two", "flip": true}));
+    }
+    run(
+        &mut s,
+        "sheet.flange",
+        json!({
+            "edges": [{"body": "First", "point": [60, 0, -2]}, {"body": "Second", "point": [120, 45, -2]}],
+            "height": 20, "flip": true, "start_setback": 1, "end_setback": 1
+        }),
+    );
+    for (name, length) in [("First", 118.0), ("Second", 88.0)] {
+        let state = s.model.state();
+        let sheet = state.surface_sheets.iter().find(|sheet| sheet.body == name).unwrap();
+        let solidcraft_feature_sheet_metal::JointKind::Bend(bend) = &sheet.sheet.joints[0].kind else { panic!("expected bend") };
+        assert!((bend.length - length).abs() < 1e-7, "{name}: {bend:?}");
     }
 }
 

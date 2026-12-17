@@ -2844,8 +2844,8 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind) -> Option<(Kind, Vec<SelI
             let body_filter = body.as_ref().map(|b| b.0.as_str());
             for e in edges {
                 let edge_body = e.body.as_ref().or(body.as_ref()).map(|b| b.0.as_str());
-                let Some(sel) = edge_sel_on(s, edge_body.or(body_filter), e.point.0) else { continue };
-                let Sel::Edge { body: selected_body, point, .. } = &sel else { continue };
+                let sel = edge_sel_on(s, edge_body.or(body_filter), e.point.0)?;
+                let Sel::Edge { body: selected_body, point, .. } = &sel else { return None };
                 if e.angle.is_some() || e.height.is_some() {
                     own.push((
                         (selected_body.clone(), *point),

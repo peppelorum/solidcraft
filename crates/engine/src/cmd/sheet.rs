@@ -428,14 +428,11 @@ fn draw_profile_sketch(s: &mut Session, p: &Value, plain: FeatureKind, cmd: &str
 fn far_edge_picks(s: &Session, before: &std::collections::BTreeMap<String, usize>, cmd: &str) -> Result<Vec<FlangeEdge>> {
     let st = s.model.state();
     let mut picks: Vec<FlangeEdge> = Vec::new();
-    let changed = st.surface_sheets.iter().filter(|sk| before.get(&sk.body).is_some_and(|&n| sk.sheet.panels.len() > n)).count();
     for sk in &st.surface_sheets {
         let from = before.get(&sk.body).copied().unwrap_or(sk.sheet.panels.len());
         picks.extend((from..sk.sheet.panels.len()).filter_map(|p| sk.far_edge_point(p)).map(|point| {
             let mut edge = FlangeEdge::at(point);
-            if changed > 1 {
-                edge.body = Some(BodyName(sk.body.clone()));
-            }
+            edge.body = Some(BodyName(sk.body.clone()));
             edge
         }));
     }
@@ -766,8 +763,13 @@ fn flange(s: &mut Session, p: &Value) -> Result<Value> {
             // rule given for it was read by nobody, and the bend unfolded with another K-factor
             // than asked (#32315). The sheet's own rule says nothing new and builds as none does.
             if let Some(given) = p.get("rule").filter(|v| !v.is_null()) {
-                let stands_on = s.doc.flange_sheet_rule(&s.model.state(), body.as_deref(), &edges, s.active_component);
-                if let Some(rule) = stands_on.filter(|rule| given.as_str() != Some(rule.as_str())) {
+                let count = if edges.iter().any(|edge| edge.body.is_some()) { edges.len() } else { 1 };
+                let mismatched = edges.iter().take(count).find_map(|edge| {
+                    s.doc
+                        .flange_sheet_rule(&s.model.state(), body.as_deref(), std::slice::from_ref(edge), s.active_component)
+                        .filter(|rule| given.as_str() != Some(rule.as_str()))
+                });
+                if let Some(rule) = mismatched {
                     return Err(bad(
                         cmd,
                         format!(

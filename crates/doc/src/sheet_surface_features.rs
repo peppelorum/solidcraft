@@ -1822,9 +1822,35 @@ impl SurfaceSheet {
         let (junctions, kept) = (self.junctions.clone(), self.kept_ends.clone());
         let butt =
             move |joint: usize, at_end: bool| crate::sheet_surface_convert::butts(&junctions, joint, at_end) || kept.contains(&(joint, at_end));
+        let external: Vec<_> = self
+            .external_miter_ends
+            .iter()
+            .map(|&(joint, at_end)| match self.sheet.joints.get(joint) {
+                Some(Joint { a, kind: JointKind::Bend(bend), .. }) => Ok((joint, at_end, a.clone(), bend.clone())),
+                _ => err("the external flange miter has no bend"),
+            })
+            .collect::<Result<_>>()?;
         let sources = self.panel_origin_seeds();
         let rips = self.rip_origin_seeds();
         let (open, sources) = close_corners_on(&mut self.sheet, &sources, &places, self.reliefs.gap, j, None, &butt, false)?;
+        for (joint, at_end, old_anchor, old_bend) in external {
+            let Some(Joint { a, kind: JointKind::Bend(bend), .. }) = self.sheet.joints.get_mut(joint) else {
+                return err("the external flange miter has no bend");
+            };
+            let shift = (old_anchor.origin - a.origin).dot(a.dir);
+            if at_end {
+                bend.ends.near.1 = bend.ends.near.1.min(old_bend.ends.near.1 + shift);
+                bend.ends.far.1 = bend.ends.far.1.min(old_bend.ends.far.1 + shift);
+                bend.relief.1 = old_bend.relief.1;
+            } else {
+                bend.ends.near.0 = bend.ends.near.0.max(old_bend.ends.near.0 + shift);
+                bend.ends.far.0 = bend.ends.far.0.max(old_bend.ends.far.0 + shift);
+                bend.relief.0 = old_bend.relief.0;
+            }
+            if bend.ends.near.0 >= bend.ends.near.1 || bend.ends.far.0 >= bend.ends.far.1 {
+                return err("the external flange miter would cut away its bend");
+            }
+        }
         let mut sources = sources.into_iter();
         for i in 0..self.sheet.panels.len() {
             self.remember_panel_origins(i, sources.next().unwrap_or_default());
@@ -4494,7 +4520,12 @@ pub(crate) fn miter_external_flange_corner(
     ];
     let gap = first.reliefs.gap.max(second.reliefs.gap);
     let before = combined.joints.len();
-    let (_, origins) = close_corners_on(&mut combined, &origins, &places, gap, 1, None, &|_, _| false, opposite_faces)?;
+    let kept = |joint, at_end| match joint {
+        0 => first.kept_ends.contains(&(first_joint, at_end)),
+        1 => second.kept_ends.contains(&(second_joint, at_end)),
+        _ => false,
+    };
+    let (_, origins) = close_corners_on(&mut combined, &origins, &places, gap, 1, None, &kept, opposite_faces)?;
     if combined.joints.len() == before {
         return Ok(false);
     }
@@ -6453,6 +6484,28 @@ mod tests {
         let covering = sheet.add_flange_on(first, first_height, turn, 2.0, "inside", HeightFrom::Outer, true).unwrap();
         let covered = sheet.add_flange_on(second, second_height, turn, 2.0, "inside", HeightFrom::Outer, true).unwrap();
         (sheet, [covering, covered])
+    }
+
+    #[test]
+    fn flange_closing_the_far_corner_keeps_an_external_miter_at_the_start() {
+        let mut sheet = corner_sheet();
+        sheet.sheet.panels.truncate(1);
+        sheet.sheet.joints.clear();
+        sheet.places = vec![Some(Rigid3::IDENTITY)];
+        let first = FreeEdge { panel: 0, a: Vec2::ZERO, b: Vec2::new(120.0, 0.0), far_face: false };
+        let second = FreeEdge { panel: 0, a: first.b, b: Vec2::new(120.0, 90.0), far_face: false };
+        let joint = sheet.add_flange_on(first, 20.0, PI / 2.0, 2.0, "inside", HeightFrom::Outer, true).unwrap();
+        let Joint { a, kind: JointKind::Bend(bend), .. } = &mut sheet.sheet.joints[joint] else { panic!("expected bend") };
+        bend.ends.near.0 = 1.0;
+        bend.ends.far.0 = 1.0;
+        bend.relief.0 = Relief::Notch;
+        let start = a.origin + a.dir;
+        sheet.external_miter_ends.push((joint, false));
+        sheet.add_flange_on(second, 20.0, PI / 2.0, 2.0, "inside", HeightFrom::Outer, true).unwrap();
+        let Joint { a, kind: JointKind::Bend(bend), .. } = &sheet.sheet.joints[joint] else { panic!("expected bend") };
+        assert!((a.origin + a.dir * bend.ends.near.0).dist(start) < 1e-9);
+        assert!((a.origin + a.dir * bend.ends.far.0).dist(start) < 1e-9);
+        assert!(matches!(bend.relief.0, Relief::Notch));
     }
 
     #[test]

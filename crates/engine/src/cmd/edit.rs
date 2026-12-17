@@ -4004,12 +4004,12 @@ fn input_keys(kind: &FeatureKind, edge_names: &[String]) -> Vec<(String, solidcr
     // reason: reordering the edges moves no name onto another edge. The order is the walk's: an
     // edge's angle before its height before its segments, edges in order, and only the expressions
     // that carry a value.
-    if let FeatureKind::SheetFlange { edges, .. } = kind {
+    if let FeatureKind::SheetFlange { edges, body, .. } = kind {
         let mut edge_keys = Vec::new();
         let mut segment_keys = Vec::new();
         for (k, e) in edges.iter().enumerate() {
             let token = edge_token(edge_names, k, e.point.0);
-            let point = if let Some(body) = &e.body {
+            let point = if let Some(body) = e.body.as_ref().or(body.as_ref()) {
                 let scoped = format!("{}:{}{token}", body.len(), body);
                 format!("name{}:{scoped}", scoped.len())
             } else {
@@ -4064,12 +4064,12 @@ fn input_keys(kind: &FeatureKind, edge_names: &[String]) -> Vec<(String, solidcr
     keys
 }
 
-/// Whether [`matching_input_names`] resolves missing edge names of `f` against the model before
-/// it, which in a deferred batch run must first evaluate the edits before it.
+/// Whether [`matching_input_names`] reads the model before `f`, which in a deferred batch run
+/// must first evaluate the edits before it.
 fn input_names_read_model(f: &Feature) -> bool {
     let missing = |refs: &[solidcraft_doc::HoleReference]| (0..refs.len()).any(|i| f.edge_names.get(i).is_none_or(String::is_empty));
     match &f.kind {
-        FeatureKind::SheetFlange { .. } => f.edge_names.is_empty(),
+        FeatureKind::SheetFlange { .. } => true,
         FeatureKind::Hole { references, .. } | FeatureKind::Cylinder { references, .. } | FeatureKind::Cone { references, .. } => missing(references),
         _ => false,
     }
@@ -4102,8 +4102,29 @@ pub(super) fn matching_input_names(s: &Session, old: &Feature, new: &Feature) ->
         }
         resolved
     };
-    let old_keys = input_keys(&old.kind, &edge_names(old));
-    let keys = input_keys(&new.kind, &edge_names(new));
+    let keys_for = |f: &Feature| {
+        let mut kind = f.kind.clone();
+        let names = edge_names(f);
+        if let FeatureKind::SheetFlange { edges, body, .. } = &mut kind {
+            let state = s.model.state_before(old.id);
+            let one_body = edges.iter().all(|edge| edge.body.is_none());
+            let first =
+                edges.first().and_then(|edge| s.doc.flange_edge_body(&state, body.as_ref(), edge, names.first().map(String::as_str), f.component));
+            for (index, edge) in edges.iter_mut().enumerate() {
+                let resolved = if one_body {
+                    first.clone()
+                } else {
+                    s.doc.flange_edge_body(&state, body.as_ref(), edge, names.get(index).map(String::as_str), f.component)
+                };
+                if let Some(name) = resolved {
+                    edge.body = Some(solidcraft_doc::BodyName(name));
+                }
+            }
+        }
+        input_keys(&kind, &names)
+    };
+    let old_keys = keys_for(old);
+    let keys = keys_for(new);
     if old_keys == keys {
         let mut names = old.param_names.clone();
         names.resize(keys.len(), String::new());

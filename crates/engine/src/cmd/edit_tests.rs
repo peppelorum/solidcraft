@@ -3083,6 +3083,41 @@ fn deleting_an_edge_does_not_move_its_named_height_to_another_edge() {
     assert!(errors.is_empty(), "{errors:?}");
 }
 
+#[test]
+fn flange_edge_names_survive_qualifying_a_body_and_adding_another() {
+    let mut s = Session::default();
+    for (name, x) in [("First", 0), ("Second", 250)] {
+        run(&mut s, "sketch.create", json!({"plane":"XY","name":format!("{name}Sketch")}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0":[x,0],"p1":[x + 200,100]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.flange", json!({"sketch":format!("{name}Sketch"),"body_name":name}));
+    }
+    let edge = json!({"point":[100,0,0],"height":"20 mm","angle":"80 deg"});
+    run(&mut s, "sheet.flange", json!({"edges":[edge],"height":"20 mm","name":"Bands"}));
+    let original = s.doc.find_feature("Bands").unwrap();
+    let names: Vec<_> = original
+        .kind
+        .inputs()
+        .iter()
+        .enumerate()
+        .filter(|(_, (label, _, _))| *label == "Edge height" || *label == "Edge angle")
+        .map(|(i, _)| original.param_names[i].clone())
+        .collect();
+    assert_eq!(names.len(), 2);
+    run(
+        &mut s,
+        "timeline.redefine",
+        json!({"feature":"Bands","command":"sheet.flange","params":{
+            "edges":[{"body":"First","point":[100,0,0],"height":"20 mm","angle":"80 deg"},
+                     {"body":"Second","point":[350,0,0],"height":"25 mm"}],
+            "height":"20 mm"}}),
+    );
+    let edited = s.doc.find_feature("Bands").unwrap();
+    for name in names {
+        assert!(edited.param_names.contains(&name), "missing {name}: {:?}", edited.param_names);
+    }
+}
+
 /// #25340: `sheet.flange` is one command with base, contour and edge forms; `timeline.redefine`
 /// accepts switching between them while still refusing unrelated feature kinds.
 #[test]
