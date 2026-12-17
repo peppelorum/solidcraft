@@ -5613,11 +5613,17 @@ fn chain_fingerprint(
     constructions: &[usize],
     components: &FeatureComponents,
 ) -> u64 {
-    let fp = chain_fingerprint_unsalted(doc, vals, f, prev, rolled_back, steps, st, constructions, components);
+    let mut fp = chain_fingerprint_unsalted(doc, vals, f, prev, rolled_back, steps, st, constructions, components);
     // A mirror reflects its sources through `transform_matrix`, which no result number covers.
-    // One whose source bodies hold a torus face now keeps that face a torus (#26246), so a saved
-    // one rebuilds once. A mirror of bodies without a torus keeps the key it had.
-    if !rolled_back && !f.suppressed && st.is_some_and(|st| mirror_source_holds_torus(doc, f, st)) { fp ^ mirror_torus_salt() } else { fp }
+    // A source whose copied metadata changed since its saved result was written rebuilds once.
+    let Some(st) = st.filter(|_| !rolled_back && !f.suppressed) else { return fp };
+    if mirror_source_holds_torus(doc, f, st) {
+        fp ^= mirror_torus_salt();
+    }
+    if mirror_source_has_tear_relief(f, st) {
+        fp ^= mirror_sheet_tear_salt();
+    }
+    fp
 }
 
 /// The salt a mirror of a torus face adds to its fingerprint (a saved model's old fingerprint is
@@ -5627,6 +5633,26 @@ pub fn mirror_torus_salt() -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     "mirror-torus-26246".hash(&mut h);
     h.finish()
+}
+
+/// The salt a mirror of a sheet with a tear bend-end adds to its fingerprint.
+#[doc(hidden)]
+pub fn mirror_sheet_tear_salt() -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    "mirror-sheet-tear-26201".hash(&mut h);
+    h.finish()
+}
+
+/// A body Mirror whose copied sheet turns a tear relief over now mirrors the relief plane too.
+fn mirror_source_has_tear_relief(f: &Feature, st: &ModelState) -> bool {
+    let FeatureKind::Mirror { features, bodies, combine: false, .. } = &f.kind else { return false };
+    if !features.is_empty() {
+        return false;
+    }
+    st.surface_sheets.iter().filter(|sheet| bodies.iter().any(|body| sheet.body == body.0)).flat_map(|sheet| &sheet.sheet.joints).any(|joint| {
+        let solidcraft_feature_sheet_metal::JointKind::Bend(bend) = &joint.kind else { return false };
+        [&bend.relief.0, &bend.relief.1].into_iter().any(|relief| matches!(relief, solidcraft_feature_sheet_metal::Relief::Tear { .. }))
+    })
 }
 
 /// Whether `f` is a Mirror one of whose sources holds or builds a torus face: a body it names or

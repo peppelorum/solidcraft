@@ -1917,6 +1917,84 @@ fn a_converted_trays_corners_are_closed_and_relieved_as_a_flanged_trays_are() {
     }
 }
 
+/// A converted tray's tear planes are part of the sheet metadata, so a body Mirror turns their
+/// cuts over with the charts. Older saved Mirrors used the old planes and must rebuild once.
+#[test]
+fn a_converted_tray_with_tear_relief_mirrors_its_flat_and_rebuilds_an_old_cache() {
+    use solidcraft_feature_sheet_metal::{JointKind, Relief};
+
+    let mut s = Session::default();
+    relief_rule(&mut s, "tear");
+    tray(&mut s, 2.0);
+    run(&mut s, "sheet.convert", json!({"body": "Tray", "face": [50, 30, 0], "bends": BOTTOM_EDGES}));
+    let original = flat(&mut s);
+    let source = s.model.state().surface_sheets.iter().find(|sheet| sheet.body == "Tray").expect("the converted tray is a surface sheet").clone();
+    let source_tears: Vec<_> = source
+        .sheet
+        .joints
+        .iter()
+        .filter_map(|joint| {
+            let JointKind::Bend(bend) = &joint.kind else { return None };
+            Some((bend.length, bend.relief))
+        })
+        .collect();
+    assert!(
+        !source_tears.is_empty()
+            && source_tears.iter().all(|(_, ends)| matches!(ends.0, Relief::Tear { .. }) && matches!(ends.1, Relief::Tear { .. }))
+    );
+
+    let mirror = run(&mut s, "solid.mirror", json!({"bodies": ["Tray"], "plane": "YZ"}));
+    let mirrored = run(&mut s, "sheet.flat_pattern", json!({"body": "Tray (2)"}));
+    let points = |value: &Value, sx: f64| {
+        let mut points: Vec<_> = value["outline"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|l| l.as_array().cloned().unwrap_or_default())
+            .map(|p| ((p[0].as_f64().unwrap_or(f64::NAN) * sx * 1e6).round() as i64, (p[1].as_f64().unwrap_or(f64::NAN) * 1e6).round() as i64))
+            .collect();
+        points.sort_unstable();
+        points
+    };
+    assert_eq!(points(&mirrored, 1.0), points(&original, -1.0));
+
+    let state = s.model.state();
+    let copy = state.surface_sheets.iter().find(|sheet| sheet.body == "Tray (2)").expect("the mirrored tray keeps a surface sheet");
+    let copied_bends: Vec<_> = copy
+        .sheet
+        .joints
+        .iter()
+        .filter_map(|joint| {
+            let JointKind::Bend(bend) = &joint.kind else { return None };
+            Some(bend)
+        })
+        .collect();
+    assert_eq!(copied_bends.len(), source_tears.len());
+    for ((length, old), bend) in source_tears.into_iter().zip(copied_bends) {
+        let [old_near, old_far] = [old.0, old.1];
+        for (old, copied) in [(old_far, &bend.relief.0), (old_near, &bend.relief.1)] {
+            let (Relief::Tear { normal, offset }, Relief::Tear { normal: copied_normal, offset: copied_offset }) = (old, copied) else {
+                panic!("a converted tray corner must keep its tear relief")
+            };
+            assert!(
+                (copied_normal.x + normal.x).abs() < 1e-12
+                    && (copied_normal.y - normal.y).abs() < 1e-12
+                    && (copied_normal.z - normal.z).abs() < 1e-12
+            );
+            assert!((*copied_offset - (offset - normal.x * length)).abs() < 1e-9);
+        }
+    }
+
+    let id = mirror["feature"].as_u64().expect("the mirror has a feature id");
+    let now = s.model.result(id).expect("the mirror evaluated").fingerprint();
+    let mut old = s.model.saved(&s.doc).expect("the evaluated model saves");
+    assert!(solidcraft_doc::Model::adopt(&s.doc, &old).is_ok(), "a new cache is adopted");
+    let features = old.records["features"].as_array_mut().expect("saved features");
+    features.last_mut().expect("the mirror is last")["fingerprint"] =
+        serde_json::json!(format!("{:016x}", now ^ solidcraft_doc::mirror_sheet_tear_salt()));
+    assert!(solidcraft_doc::Model::adopt(&s.doc, &old).is_err(), "a cache with the old tear plane fingerprint rebuilds");
+}
+
 /// A plate 80 x 50, `plate` thick, with a wall 2 thick and 30 high standing on its edge y = 0
 /// from `x0` to `x1`, joined (with a 2 mm plate, a shell).
 fn bracket(s: &mut Session, x0: f64, x1: f64, plate: f64) {
